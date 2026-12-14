@@ -157,7 +157,7 @@ coro::Task<void> parallel_test_basic_n(EventLoop &loop, size_t count, const F &f
 struct UpstreamTestData {
     std::string address;
     std::vector<std::string> bootstrap;
-    IpAddress server_ip;
+    std::vector<IpAddress> server_ips;
 };
 
 // Builds a canned A reply echoing the request's qname with rdata `ip`, so
@@ -318,7 +318,7 @@ protected:
                 if (delay_between.count() > 0) {
                     std::this_thread::sleep_for(delay_between);
                 }
-                auto upstream_res = create_upstream({data.address, data.bootstrap, data.server_ip});
+                auto upstream_res = create_upstream({data.address, data.bootstrap, data.server_ips});
                 ASSERT_FALSE(upstream_res.has_error()) << AG_FMT(
                         "Failed to generate upstream from address {}: {}", data.address, upstream_res.error()->str());
                 error = coro::to_future(check_upstream_internal(std::move(upstream_res.value()), data.address)).get();
@@ -392,11 +392,8 @@ protected:
         return m_loopback_doh3.address();
     }
     // DoQ stamp (sdns://) encoding the port with a literal-IP provider_name,
-    // so the stamp-parsing code path in the upstream factory is exercised. The
-    // server_addr_str is port-only (":<port>") so resolved_server_ip is NOT
-    // set (which would force DEFAULT_DOQ_PORT); instead the bootstrapper
-    // short-circuits on the literal IP and uses the correct port. Replaces the
-    // former real AdGuard DoQ stamp.
+    // so the stamp-parsing code path in the upstream factory is exercised.
+    // Replaces the former real AdGuard DoQ stamp.
     std::string local_doq_stamp() const {
         ServerStamp stamp{};
         stamp.proto = StampProtoType::DOQ;

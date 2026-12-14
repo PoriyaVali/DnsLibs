@@ -283,6 +283,16 @@ static ServerStamp convert_stamp(AGDnsStamp *stamp) {
         [bootstrap addObject: convert_string(server)];
     }
     _bootstrap = bootstrap;
+    NSMutableArray<NSData *> *serverIps =
+            [[NSMutableArray alloc] initWithCapacity: settings->resolved_server_ips.size()];
+    for (const IpAddress &ip : settings->resolved_server_ips) {
+        if (const Ipv4Address *ipv4 = std::get_if<Ipv4Address>(&ip)) {
+            [serverIps addObject: [NSData dataWithBytes: ipv4->data() length: ipv4->size()]];
+        } else if (const Ipv6Address *ipv6 = std::get_if<Ipv6Address>(&ip)) {
+            [serverIps addObject: [NSData dataWithBytes: ipv6->data() length: ipv6->size()]];
+        }
+    }
+    _serverIps = serverIps;
     if (const std::string *name = std::get_if<std::string>(&settings->outbound_interface)) {
         _outboundInterfaceName = convert_string(*name);
     }
@@ -300,7 +310,7 @@ static ServerStamp convert_stamp(AGDnsStamp *stamp) {
     if (self) {
         _address = [coder decodeObjectOfClass:NSString.class forKey:@"_address"];
         _bootstrap = [coder decodeObjectOfClasses:[[NSSet alloc] initWithObjects:NSArray.class, NSString.class, nil] forKey:@"_bootstrap"];
-        _serverIp = [coder decodeObjectOfClass:NSData.class forKey:@"_serverIp"];
+        _serverIps = [coder decodeObjectOfClasses:[[NSSet alloc] initWithObjects:NSArray.class, NSData.class, nil] forKey:@"_serverIps"];
         _id = [coder decodeInt64ForKey:@"_id"];
         _outboundInterfaceName = [coder decodeObjectOfClass:NSString.class forKey:@"_outboundInterfaceName"];
         _fingerprints = [coder decodeObjectOfClasses:[[NSSet alloc] initWithObjects:NSArray.class, NSString.class, nil] forKey:@"_fingerprints"];
@@ -312,7 +322,7 @@ static ServerStamp convert_stamp(AGDnsStamp *stamp) {
 - (void)encodeWithCoder:(NSCoder *)coder {
     [coder encodeObject:self.address forKey:@"_address"];
     [coder encodeObject:self.bootstrap forKey:@"_bootstrap"];
-    [coder encodeObject:self.serverIp forKey:@"_serverIp"];
+    [coder encodeObject:self.serverIps forKey:@"_serverIps"];
     [coder encodeInt64:self.id forKey:@"_id"];
     [coder encodeObject:self.outboundInterfaceName forKey:@"_outboundInterfaceName"];
     [coder encodeObject:self.fingerprints forKey:@"_fingerprints"];
@@ -320,8 +330,8 @@ static ServerStamp convert_stamp(AGDnsStamp *stamp) {
 
 - (NSString*)description {
     return [NSString stringWithFormat:
-            @"[(%p)AGDnsUpstream: address=%@, bootstrap=(%@), serverIp=%@, id=%ld]",
-            self, _address, [_bootstrap componentsJoinedByString:@", "], [[NSString alloc] initWithData:_serverIp encoding:NSUTF8StringEncoding], _id];
+            @"[(%p)AGDnsUpstream: address=%@, bootstrap=(%@), serverIps=(%@), id=%ld]",
+            self, _address, [_bootstrap componentsJoinedByString:@", "], [_serverIps componentsJoinedByString:@", "], _id];
 }
 
 @end
@@ -963,6 +973,41 @@ static ServerStamp convert_stamp(AGDnsStamp *stamp) {
 
 @end
 
+@implementation AGDnsCheckLocalNetworkPermissionEvent
+
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
+
+- (instancetype) init: (const CheckLocalNetworkPermissionEvent &)event
+{
+    _upstreamId = event.upstream_id;
+    _bootstrapFailed = event.bootstrap_failed;
+    return self;
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super init];
+    if (self) {
+        _upstreamId = [coder decodeIntegerForKey:@"_upstreamId"];
+        _bootstrapFailed = [coder decodeBoolForKey:@"_bootstrapFailed"];
+    }
+
+    return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [coder encodeInteger:self.upstreamId forKey:@"_upstreamId"];
+    [coder encodeBool:self.bootstrapFailed forKey:@"_bootstrapFailed"];
+}
+
+- (NSString*)description {
+    return [NSString stringWithFormat:@"[(%p)AGDnsCheckLocalNetworkPermissionEvent: upstreamId=%ld, bootstrapFailed=%@]",
+            self, (long)_upstreamId, _bootstrapFailed ? @"YES" : @"NO"];
+}
+
+@end
+
 @implementation AGDnsProxyEvents
 @end
 
@@ -1082,15 +1127,15 @@ static UpstreamOptions convert_upstream(AGDnsUpstream *upstream) {
             bootstrap.emplace_back([server UTF8String]);
         }
     }
-    IpAddress addr;
-    if (upstream.serverIp != nil && [upstream.serverIp length] == 4) {
-        addr.emplace<Uint8Array<4>>();
-        std::memcpy(std::get<Uint8Array<4>>(addr).data(),
-                    [upstream.serverIp bytes], [upstream.serverIp length]);
-    } else if (upstream.serverIp != nil && [upstream.serverIp length] == 16) {
-        addr.emplace<Uint8Array<16>>();
-        std::memcpy(std::get<Uint8Array<16>>(addr).data(),
-                    [upstream.serverIp bytes], [upstream.serverIp length]);
+    std::vector<IpAddress> addrs;
+    for (NSData *serverIp in upstream.serverIps) {
+        if ([serverIp length] == 4) {
+            auto &addr = addrs.emplace_back().emplace<Uint8Array<4>>();
+            std::memcpy(addr.data(), [serverIp bytes], [serverIp length]);
+        } else if ([serverIp length] == 16) {
+            auto &addr = addrs.emplace_back().emplace<Uint8Array<16>>();
+            std::memcpy(addr.data(), [serverIp bytes], [serverIp length]);
+        }
     }
     IfIdVariant iface;
     if (upstream.outboundInterfaceName != nil) {
@@ -1105,7 +1150,7 @@ static UpstreamOptions convert_upstream(AGDnsUpstream *upstream) {
     return UpstreamOptions{
             .address = [upstream.address UTF8String],
             .bootstrap = std::move(bootstrap),
-            .resolved_server_ip = std::move(addr),
+            .resolved_server_ips = std::move(addrs),
             .id = (int32_t) upstream.id,
             .outbound_interface = std::move(iface),
             .fingerprints = std::move(fingerprints)};
@@ -1444,6 +1489,23 @@ static DnsProxySettings convertConfig(AGDnsProxyConfig *config, const Logger &lo
                 return [AGDnsProxy verifyCertificate: &event log: *sself->log];
             }
         };
+
+    if (handler != nil && handler.onCheckLocalNetworkPermission != nil) {
+        native_events.check_local_network_permission =
+            [obj] (const CheckLocalNetworkPermissionEvent &event) {
+                auto *sself = (__bridge AGDnsProxy *)obj;
+                @autoreleasepool {
+                    auto *objCEvent = [[AGDnsCheckLocalNetworkPermissionEvent alloc] init: event];
+                    __weak AGDnsProxyEvents *weakObjCEvents = sself->events;
+                    dispatch_async(sself->queue, ^{
+                        __strong AGDnsProxyEvents *objCEvents = weakObjCEvents;
+                        if (objCEvents) {
+                            objCEvents.onCheckLocalNetworkPermission(objCEvent);
+                        }
+                    });
+                }
+            };
+    }
 
     std::vector<std::shared_ptr<void>> closefds; // Close fds on return
     if (config.listeners != nil) {

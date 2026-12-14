@@ -8,10 +8,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Added an Apple-specific `check_local_network_permission` proxy event, exposed as `onCheckLocalNetworkPermission`
+  in the `AGDnsProxyEvents` Objective-C API. The proxy raises it when it suspects that a DNS request failed due to
+  a missing Local Network permission. Applications should handle the event by guiding the user through the
+  Local Network permission request and explaining why the permission is required. (AG-59533)
+
 ### Changed
 
+- Replaced `UpstreamOptions::resolved_server_ip` with `resolved_server_ips`, a list of the IP addresses of the server
+  in the order of preference. Plain DNS, DoT, DoH, and DoQ upstreams race or rotate through these addresses and do not
+  use the bootstrap. This is a breaking change: replace `.resolved_server_ip = ip` with `.resolved_server_ips = {ip}`.
+  The platform APIs change in the same way (AG-61580):
+    - Android: `UpstreamSettings.serverIp` (`byte[]`) is replaced with `serverIps` (`List<byte[]>`), also in the
+      constructor.
+    - Apple: `AGDnsUpstream.serverIp` (`NSData`) is replaced with `serverIps` (`NSArray<NSData *>`). The secure coding
+      key changes from `_serverIp` to `_serverIps`, so both sides of an XPC connection must use the same version.
+    - Windows C API: `ag_upstream_options.resolved_ip_address` is replaced with `resolved_ip_addresses`, an array of
+      `ag_buffer`. The C API hash changes.
+    - Windows C#: `UpstreamOptions.ResolvedIpAddress` is replaced with `ResolvedIpAddresses` (`List<IPAddress>`).
+- Changed the `AGDnsProxyEventsXPC` protocol by adding the required `onCheckLocalNetworkPermission:` method. This is
+  a breaking change: existing implementations must add the method, and an XPC client built against an older version
+  crashes with an unrecognized selector when the service raises the event. (AG-59533)
 - Raised the minimum OS versions of the Apple framework to macOS 12.0 and iOS 15.0 (from 10.15 and 13.0). The CocoaPods
   podspec and the SwiftPM manifest declare the same minimums. (AG-59174)
+- Updated NLC to 8.2.0. The `CHROME` TLS profile, which all encrypted upstreams (DoT, DoH, DoQ) use, now matches
+  the current Chrome stable ClientHello: it sends the `trust_anchors` extension and a GREASE value at the head of
+  `signature_algorithms`.
 
 ### Deprecated
 
@@ -20,6 +42,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Removed the old sample app at `platform/mac/testapp`; use `platform/mac/DnsLibsTestApp` instead.
 
 ### Fixed
+
+- Fixed DoQ upstreams keeping the connection alive indefinitely: keepalive now stops and the connection is closed after
+  180 seconds without DNS activity, so idle devices are not woken every 30 seconds; the short timeout timer is also
+  reset on replies so a healthy connection is not torn down under sustained traffic.
+- Fixed IPv6 address literals in HTTPS, TLS and QUIC upstream URLs, such as
+  `https://[2606:4700:4700::1111]/dns-query`. The URL brackets are no longer passed to the numeric address checks or
+  the TLS certificate host name check, so these upstreams no longer fail as invalid. (AdguardTeam/DnsLibs#287)
+- Fixed `ServerStamp::from_string` accepting some URLs and stamps that can not be used to build upstream settings.
+  (AG-60512)
+- Fixed DoQ upstreams ignoring the URL port and always connecting to port 853 when the server IP address is known in
+  advance (e.g. from the address field of a DNS stamp). (AG-60512)
 
 ### Security
 

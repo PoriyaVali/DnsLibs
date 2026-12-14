@@ -221,11 +221,11 @@ typedef void (^logCallback)(AGDnsLogLevel level, const char *msg, int length);
  */
 @property(nonatomic) NSArray<NSString *> *bootstrap;
 /**
- * Upstream's IP address.
- * Pre-resolved IP address for the upstream server. If this field is specified, the @ref bootstrap
- * DNS servers won't be used for resolving the upstream's address.
+ * Upstream's IP addresses, in the order of preference.
+ * Pre-resolved IP addresses for the upstream server. Each address is 4 bytes (IPv4) or 16 bytes (IPv6).
+ * If this field is specified, the @ref bootstrap DNS servers won't be used for resolving the upstream's address.
  */
-@property(nonatomic) NSData *serverIp;
+@property(nonatomic) NSArray<NSData *> *serverIps;
 /**
  * User-provided ID for this upstream
  */
@@ -856,17 +856,20 @@ typedef NS_ENUM(NSInteger, AGServerInformalProperties) {
  */
 @property(nonatomic) AGStampProtoType proto;
 /**
- * Server numerical IP address, represented as a string.
+ * Server address/hostname and/or port, represented as a string.
  */
 @property(nonatomic) NSString *serverAddr;
 /**
- * Optional provider name (i.e. hostname in case of DoH/DoQ)
- * and optional port (written as ":<PortNumber>").
- * The grammar is something like this:
- * ```
- * providerName := [(ProviderName | Hostname)] [":" PortNumber]
- * PortNumber := DIGIT+
- * ```
+ * Provider means different things depending on the stamp type:
+ *
+ * DNSCrypt: the DNSCrypt provider name.
+ *
+ * DOH/DOT/DOQ: the server's hostname + optional port. AdGuard slightly deviates from the DNSStamp spec here:
+ * 1. We also allow the port to be specified in the `serverAddr` field. Specifying both will result in an
+ *    unusable stamp.
+ * 2. The hostname must be specified for this stamp to be usable.
+ *
+ * Plain DNS: undefined.
  */
 @property(nonatomic) NSString *providerName;
 /**

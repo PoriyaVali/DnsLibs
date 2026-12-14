@@ -21,6 +21,9 @@ static id <AGDnsProxyXPC> gDnsProxyXPC;
         exit(0);
     }];
 }
+
+- (void)onCheckLocalNetworkPermission:(const AGDnsCheckLocalNetworkPermissionEvent *)event {
+}
 @end
 
 @interface Delegate : NSObject <NSXPCListenerDelegate>
@@ -59,14 +62,14 @@ int main() {
     auto *upstream = [[AGDnsUpstream alloc] init];
     upstream.address = @"tls://1.1.1.1";
     upstream.bootstrap = @[];
-    upstream.serverIp = nil;
+    upstream.serverIps = nil;
     upstream.id = 42;
     upstream.outboundInterfaceName = nil;
 
     auto *fallback = [[AGDnsUpstream alloc] init];
     fallback.address = @"1.1.1.1";
     fallback.bootstrap = nil;
-    fallback.serverIp = nil;
+    fallback.serverIps = nil;
     fallback.id = 43;
     fallback.outboundInterfaceName = nil;
 
